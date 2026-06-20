@@ -1,0 +1,13 @@
+chromadb>=0.4.0
+sentence-transformers
+rank_bm25
+google-generativeai
+pypdf
+pandas
+numpy
+tqdm
+python-dotenv
+gradio
+pytest
+requests
+beautifulsoup4

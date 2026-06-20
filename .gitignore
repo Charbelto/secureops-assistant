@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.py[cod]
+*$py.class
+data/raw/
+data/processed/
+db_storage/
+.pytest_cache/
+.ipynb_checkpoints/
+venv/
+.env
