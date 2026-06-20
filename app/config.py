@@ -23,7 +23,19 @@ HF_TOKEN = os.getenv("HF_TOKEN")
 
 # RAG Configurations
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-GEMINI_MODEL_NAME = "gemini-2.5-flash"
+# On this key, Gemini-branded models share a low per-model free-tier cap
+# (~20 requests/day/model); gemini-2.0-flash returns limit:0 (no free quota).
+# "gemini-flash-lite-latest" is the most generous usable free model here.
+GEMINI_MODEL_NAME = "gemini-flash-lite-latest"
+
+# Delay (seconds) between evaluation queries to stay under the free-tier
+# requests-per-minute limit.
+EVAL_REQUEST_DELAY_SECONDS = 5
+
+# The LLM-as-a-judge grounding check doubles API calls per query. Keep it ON for
+# the interactive app/demo, but OFF during bulk evaluation so the full test set
+# fits inside the free-tier daily request cap (1 call/query instead of 2).
+EVAL_GROUNDING_CHECK = False
 
 # Search configurations
 RETRIEVAL_TOP_K = 5

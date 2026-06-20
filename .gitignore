@@ -9,3 +9,6 @@ db_storage/
 .ipynb_checkpoints/
 venv/
 .env
+
+# Local hackathon reference material (brief, etc.) — not for the public repo
+Hackathon 2026/
