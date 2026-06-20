@@ -147,11 +147,23 @@ The knowledge base is constructed from the following authoritative open-source d
     pip install -r requirements.txt
     ```
 3.  **Configure Environment Variables**:
-    Create a `.env` file in the root directory:
+    Copy `.env.example` to `.env` and fill in a free API key. The assistant
+    supports two free providers — pick one:
+
     ```env
-    GEMINI_API_KEY=AIzaSyD_ExampleKey12345
-    HF_TOKEN=hf_ExampleToken12345
+    # Option A (recommended for full evaluation): Groq free tier
+    LLM_PROVIDER=groq
+    GROQ_API_KEY=gsk_your_key_here          # https://console.groq.com/keys
+
+    # Option B: Google Gemini free tier
+    # LLM_PROVIDER=gemini
+    # GEMINI_API_KEY=your_gemini_key_here   # https://aistudio.google.com/apikey
     ```
+
+    > Embeddings run **locally** (sentence-transformers) and cost no API quota —
+    > only answer generation does. Groq's free tier is more generous, which lets
+    > the full evaluation (answer + groundedness judge) run without hitting
+    > Gemini's ~20 requests/day cap.
 
 ---
 
@@ -171,14 +183,30 @@ Run the pipeline locally or via the provided Colab notebook:
 
 ## 📊 Evaluation & Testing
 
-We evaluate the system on a test suite of 25 golden question-answer pairs:
+We evaluate the system on a golden test suite (`data/eval/test_questions.jsonl`):
 *   **Retrieval Hit Rate (Recall@K)**: Measures if the correct source chunks are retrieved.
 *   **Groundedness (Faithfulness)**: Measures if the answer is derived *only* from the context.
-*   **Answer Relevance**: Measures if the answer directly addresses the query.
+*   **Refusal Accuracy**: Measures correct refusal of private/unanswerable queries.
+*   **Citation Precision**: Verifies cited advisory IDs, MITRE T-codes, CVEs, and page numbers exist in the retrieved context.
 
-Run the evaluation:
+**Retrieval comparison** (quota-free, no LLM calls — `python scripts/eval_retrieval.py`):
+
+| Configuration | Recall@5 | MRR |
+|---|---:|---:|
+| Dense-only (baseline) | 93.8% | 0.896 |
+| Hybrid (dense + BM25) | **100%** | **1.000** |
+| Hybrid + Reranker | 100% | 1.000 |
+
+Hybrid retrieval closes the gap on exact-term queries (CVEs, vendors, MITRE
+T-codes) that dense-only search misses. Corpus: NIST SP 800-82 r3, NIST CSF 2.0,
+MITRE ATT&CK for ICS (118 techniques), and **79 real CISA ICS advisories**
+(1,466 indexed chunks).
+
+Run the evaluations:
 ```bash
-python scripts/run_eval.py
+python scripts/eval_retrieval.py        # retrieval quality (no API key needed)
+python scripts/run_eval.py              # full answer/citation/refusal eval (needs LLM key)
+python scripts/redteam_injection.py     # local prompt-injection red-team demo
 ```
 
 ---

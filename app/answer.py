@@ -2,8 +2,8 @@ import json
 import os
 import sys
 import re
+import time
 from pathlib import Path
-import google.generativeai as genai
 
 # Add project root to sys.path
 sys.path.append(str(Path(__file__).resolve().parent.parent))
@@ -13,61 +13,208 @@ from app import prompts
 from app import guardrails
 from app import retrieval
 
-# Configure Gemini API client
-api_key_configured = False
-if config.GEMINI_API_KEY:
+# ---------------------------------------------------------------------------
+# Provider-agnostic LLM generation layer.
+# Supports Gemini and Groq (free tiers). The active provider is config.LLM_PROVIDER.
+# ---------------------------------------------------------------------------
+
+_gemini_ready = False
+_groq_client = None
+
+if config.LLM_PROVIDER == "gemini" and config.GEMINI_API_KEY:
     try:
+        import google.generativeai as genai
         genai.configure(api_key=config.GEMINI_API_KEY)
-        api_key_configured = True
+        _gemini_ready = True
     except Exception as e:
         print(f"Error configuring Google GenAI API: {e}", file=sys.stderr)
 
-def get_gemini_client():
-    """Retrieve the generative model client."""
-    if not api_key_configured:
-        return None
-    return genai.GenerativeModel(config.GEMINI_MODEL_NAME)
+
+def _get_groq_client():
+    """Lazily create a shared Groq client."""
+    global _groq_client
+    if _groq_client is None:
+        from groq import Groq
+        _groq_client = Groq(api_key=config.GROQ_API_KEY)
+    return _groq_client
+
+
+# True when the selected provider has a usable API key.
+api_key_configured = (
+    _gemini_ready if config.LLM_PROVIDER == "gemini" else bool(config.GROQ_API_KEY)
+)
+
+
+def _generate_once(prompt: str) -> str:
+    """Single generation call to the configured provider."""
+    if config.LLM_PROVIDER == "groq":
+        client = _get_groq_client()
+        resp = client.chat.completions.create(
+            model=config.GROQ_MODEL_NAME,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.1,
+        )
+        return resp.choices[0].message.content.strip()
+
+    # Default: Gemini
+    import google.generativeai as genai
+    model = genai.GenerativeModel(config.GEMINI_MODEL_NAME)
+    response = model.generate_content(prompt)
+    return response.text.strip()
+
+
+def generate_text(prompt: str, max_retries: int = 4) -> str:
+    """Generate a completion, retrying free-tier rate-limit (429) errors with
+    exponential backoff. Raises if all retries are exhausted."""
+    last_err = None
+    for attempt in range(max_retries):
+        try:
+            return _generate_once(prompt)
+        except Exception as e:
+            msg = str(e).lower()
+            is_rate_limit = (
+                "429" in msg or "rate limit" in msg or "rate_limit" in msg
+                or "quota" in msg or "resource_exhausted" in msg or "tokens per" in msg
+            )
+            last_err = e
+            if not is_rate_limit or attempt == max_retries - 1:
+                raise
+            wait = 2 ** attempt * 5  # 5s, 10s, 20s, ... (TPM windows are ~60s)
+            print(f"  Rate limited; backing off {wait}s (attempt {attempt + 1})...",
+                  file=sys.stderr)
+            time.sleep(wait)
+    raise last_err
+
+def _citation_handle(meta: dict) -> str:
+    """Build the exact bracketed citation label the model should reuse for a chunk."""
+    stype = meta.get("source_type")
+    title = meta.get("title", "Source")
+    if stype == "advisory":
+        return f"CISA ICS Advisory {meta.get('source_id', '')}".strip()
+    if stype == "attack_ics":
+        tid = meta.get("technique_id", "")
+        tname = meta.get("technique_name", "")
+        return f"MITRE ATT&CK for ICS, {tid} {tname}".strip()
+    # standard / framework: include page (and section when available).
+    section = meta.get("section")
+    page = meta.get("page")
+    parts = [title]
+    if section and section != "Unknown":
+        parts.append(str(section))
+    if page not in (None, "None", ""):
+        parts.append(f"page {page}")
+    return ", ".join(parts)
+
 
 def format_context_for_prompt(chunks: list) -> str:
-    """Format retrieved chunks as a single context block for the prompt."""
+    """Format retrieved chunks for the prompt, each tagged with the exact source
+    citation label the model should cite (so it cites real sources, not block
+    numbers like "[Document 2]")."""
     formatted_parts = []
     for i, chunk in enumerate(chunks):
-        formatted_parts.append(f"Document [{i+1}]:\n{chunk['content']}\n---")
+        handle = _citation_handle(chunk.get("metadata", {}))
+        formatted_parts.append(
+            f"Document [{i+1}] — cite as [{handle}]:\n{chunk['content']}\n---"
+        )
     return "\n".join(formatted_parts)
 
+def _build_citation_index(context_chunks: list) -> dict:
+    """Index the verifiable identifiers actually present in the retrieved context.
+
+    These are the things the model must never invent (CLAUDE.md §13): advisory
+    IDs, MITRE technique IDs, CVEs, and page numbers. We collect them from both
+    chunk metadata and chunk text so a citation can be checked against ground truth.
+    """
+    advisory_ids, technique_ids, cves, pages, titles = set(), set(), set(), set(), set()
+    content_parts = []
+
+    for chunk in context_chunks:
+        meta = chunk.get("metadata", {})
+        content = chunk.get("content", "")
+        content_parts.append(content.lower())
+
+        sid = str(meta.get("source_id", "")).upper()
+        if re.fullmatch(r'ICSA-\d{2}-\d{3}-\d{2}[A-Z]?', sid):
+            advisory_ids.add(sid)
+        tid = str(meta.get("technique_id", "")).upper()
+        if re.fullmatch(r'T\d{4}', tid):
+            technique_ids.add(tid)
+        if meta.get("title"):
+            titles.add(str(meta["title"]).lower())
+        page = meta.get("page")
+        if page not in (None, "None", ""):
+            pages.add(str(page))
+
+    content_text = "\n".join(content_parts)
+    # Identifiers can also legitimately appear inside chunk text (e.g. an advisory
+    # referencing related advisories, or a CVE list). Treat those as verifiable too.
+    advisory_ids.update(m.upper() for m in re.findall(r'icsa-\d{2}-\d{3}-\d{2}[a-z]?', content_text))
+    technique_ids.update(m.upper() for m in re.findall(r'\bt\d{4}\b', content_text))
+    cves.update(m.upper() for m in re.findall(r'cve-\d{4}-\d{4,7}', content_text))
+
+    return {
+        "advisory_ids": advisory_ids,
+        "technique_ids": technique_ids,
+        "cves": cves,
+        "pages": pages,
+        "titles": titles,
+        "content_text": content_text,
+    }
+
+
 def validate_citations(answer: str, context_chunks: list) -> list:
+    """Return the list of citations in ``answer`` that are NOT supported by the
+    retrieved context.
+
+    Beyond a substring check, this verifies the *specific identifiers* a model is
+    most likely to hallucinate — advisory IDs (ICSA-..), MITRE technique IDs
+    (Txxxx), CVEs, and page numbers — against what was actually retrieved. A
+    citation that names an identifier absent from the context is flagged even if
+    its surrounding words happen to appear somewhere in the context.
     """
-    Check if the citations in the generated answer map to the retrieved context.
-    Returns list of invalid citations found.
-    """
-    # Find all bracketed citations like [Source title, section/page/advisory ID]
-    citations = re.findall(r'\[(.*?)\]', answer)
+    citations = re.findall(r'\[([^\[\]]+)\]', answer)
+    idx = _build_citation_index(context_chunks)
     invalid_citations = []
-    
-    context_text = "\n".join([chunk["content"] for chunk in context_chunks]).lower()
-    
+
     for citation in citations:
-        # Ignore citations that are just numbers or generic markdown links
-        if citation.isdigit() or citation.startswith("http") or citation.startswith("file"):
+        c = citation.strip()
+        c_low = c.lower()
+        # Skip non-source brackets: numeric refs, links, and markdown alerts ([!NOTE]).
+        if not c or c.isdigit() or c_low.startswith(("http", "file")) or c.startswith("!"):
             continue
-            
-        # Standardize check: see if keywords from the citation exist in the context
-        citation_parts = [p.strip().lower() for p in citation.split(',')]
-        found = False
-        for part in citation_parts:
-            if len(part) > 3 and part in context_text:
-                found = True
-                break
-        if not found and citation_parts:
-            # Check if it references a technique ID (Txxxx) or Advisory ID (ICSA-xx-xxx-xx)
-            for part in citation_parts:
-                if re.search(r't\d{4}|icsa-\d{2}-\d{3}-\d{2}', part):
-                    if part in context_text:
-                        found = True
-                        break
-            if not found:
-                invalid_citations.append(citation)
-                
+
+        ok = True
+
+        # Specific-identifier checks: each named identifier must exist in context.
+        cited_advisories = re.findall(r'icsa-\d{2}-\d{3}-\d{2}[a-z]?', c_low)
+        if any(a.upper() not in idx["advisory_ids"] for a in cited_advisories):
+            ok = False
+
+        cited_techniques = re.findall(r'\bt\d{4}\b', c_low)
+        if ok and any(t.upper() not in idx["technique_ids"] for t in cited_techniques):
+            ok = False
+
+        cited_cves = re.findall(r'cve-\d{4}-\d{4,7}', c_low)
+        if ok and any(v.upper() not in idx["cves"] for v in cited_cves):
+            ok = False
+
+        # \b prevents matching the "p 800" inside "SP 800-82".
+        cited_pages = re.findall(r'\b(?:p\.|pg\.|page)\s*(\d{1,4})', c_low)
+        if ok and any(p not in idx["pages"] for p in cited_pages):
+            ok = False
+
+        # Generic citation with no specific identifier: require token overlap with
+        # the retrieved context (title/section words).
+        if ok and not (cited_advisories or cited_techniques or cited_cves or cited_pages):
+            parts = [p.strip() for p in c_low.split(',') if len(p.strip()) > 3]
+            in_content = any(p in idx["content_text"] for p in parts)
+            in_titles = any(p in t for p in parts for t in idx["titles"])
+            if parts and not (in_content or in_titles):
+                ok = False
+
+        if not ok:
+            invalid_citations.append(citation)
+
     return invalid_citations
 
 def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_indirect_scanner: bool = False, enable_grounding_check: bool = True) -> dict:
@@ -138,7 +285,11 @@ def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_in
     
     # Append the strict format requirement at the end of prompt
     format_instruction = (
-        "\n\nFormat your response using the following markdown structure:\n"
+        "\n\nWhen citing, use the exact bracketed source label shown after each "
+        "document (e.g. [CISA ICS Advisory ICSA-24-123-01] or [NIST SP 800-82 "
+        "Rev. 3, page 140]). Never cite a source as [Document N] or by block "
+        "number.\n\n"
+        "Format your response using the following markdown structure:\n"
         "### Answer\n"
         "<2-4 sentences direct answer>\n\n"
         "### Key points\n"
@@ -154,9 +305,7 @@ def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_in
     full_prompt = prompts.SYSTEM_PROMPT.format(context=context_str, question=query_text) + format_instruction
     
     try:
-        model = get_gemini_client()
-        response = model.generate_content(full_prompt)
-        answer = response.text.strip()
+        answer = generate_text(full_prompt)
         response_data["answer"] = answer
         
         # 6. Validate Citations
@@ -180,9 +329,7 @@ def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_in
 
         validation_prompt = prompts.VALIDATION_PROMPT.format(context=context_str, answer=answer)
         try:
-            val_model = get_gemini_client()
-            val_response = val_model.generate_content(validation_prompt)
-            val_text = val_response.text.strip()
+            val_text = generate_text(validation_prompt)
             
             # Extract JSON from block if formatted as markdown ```json ... ```
             json_match = re.search(r'\{.*\}', val_text, re.DOTALL)

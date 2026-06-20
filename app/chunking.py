@@ -144,10 +144,14 @@ def chunk_cisa_advisories(data: list) -> list:
         cves_str = ", ".join(adv["cves"]) if adv["cves"] else "None"
         mitigations = adv["mitigations"]
         content = adv["content"]
-        
+        # Surface the computed CVSS base score in the chunk TEXT (not just metadata)
+        # so answers to "what is the CVSS score?" are grounded in the context.
+        cvss_score = adv.get("cvss_score")
+        cvss_str = f"{cvss_score} ({severity})" if cvss_score is not None else f"{severity}"
+
         # Split full advisory content if very long, but always prepend header metadata
         content_chunks = split_text_simple(content, chunk_size_chars=2000, chunk_overlap_chars=300)
-        
+
         # 1. Main Content chunks
         for idx, text_chunk in enumerate(content_chunks):
             formatted_content = (
@@ -155,6 +159,7 @@ def chunk_cisa_advisories(data: list) -> list:
                 f"Title: {title}\n"
                 f"Vendor: {vendor}\n"
                 f"Severity: {severity}\n"
+                f"CVSS Base Score: {cvss_str}\n"
                 f"Published Date: {published_date}\n"
                 f"CVEs: {cves_str}\n"
                 f"Content:\n{text_chunk}"

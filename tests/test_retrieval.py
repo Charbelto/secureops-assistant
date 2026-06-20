@@ -24,6 +24,14 @@ def test_parse_metadata_filters_from_query():
     filters_4 = retrieval.parse_metadata_filters_from_query("Summarise Schneider advisories")
     assert filters_4.get("vendor") == "Schneider Electric"
 
+def test_multi_source_type_query_skips_source_filter():
+    """Synthesis questions referencing multiple source types must NOT be filtered
+    to a single source_type (regression for q016 over-refusal)."""
+    q = "Synthesise remote access recommendations from both NIST SP 800-82 and CISA advisories."
+    filters = retrieval.parse_metadata_filters_from_query(q)
+    # Both "NIST" and "advisories" present -> no single source_type filter applied.
+    assert "source_type" not in filters
+
 def test_rrf():
     # Setup mock lists of candidates
     dense = [

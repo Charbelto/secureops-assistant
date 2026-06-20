@@ -34,3 +34,43 @@ def test_validate_citations():
     invalid_cites = answer.validate_citations(invalid_answer, mock_context_chunks)
     assert len(invalid_cites) == 1
     assert "ICSA-23-999-99" in invalid_cites[0]
+
+
+def test_validate_citations_identifier_hallucinations():
+    """The validator must catch invented technique IDs, CVEs, and page numbers."""
+    chunks = [
+        {
+            "content": (
+                "Source: NIST SP 800-82 Rev. 3\nSection: 5.4 Remote Access\nPage: 112\n"
+                "Content: OT systems require controlled remote access."
+            ),
+            "metadata": {"source_id": "nist_sp_800_82_r3", "source_type": "standard", "page": 112,
+                         "title": "NIST SP 800-82 Rev. 3"},
+        },
+        {
+            "content": (
+                "Source: MITRE ATT&CK for ICS\nTechnique: Modify Control Logic (T0833)\n"
+                "Description: Adversaries may modify control logic. CVE-2024-1234 referenced."
+            ),
+            "metadata": {"source_id": "mitre_attack_ics", "source_type": "attack_ics",
+                         "technique_id": "T0833", "title": "MITRE ATT&CK for ICS"},
+        },
+    ]
+
+    # Valid: real technique ID, real page, real CVE.
+    good = (
+        "Control logic can be modified [MITRE ATT&CK for ICS, T0833]. "
+        "Remote access must be controlled [NIST SP 800-82 Rev. 3, p. 112]. "
+        "See [CVE-2024-1234]."
+    )
+    assert answer.validate_citations(good, chunks) == []
+
+    # Invalid: hallucinated technique ID, page, and CVE not in context.
+    bad_tech = answer.validate_citations("Logic attack [MITRE ATT&CK for ICS, T9999].", chunks)
+    assert any("T9999" in c for c in bad_tech)
+
+    bad_page = answer.validate_citations("Remote access [NIST SP 800-82 Rev. 3, p. 999].", chunks)
+    assert any("999" in c for c in bad_page)
+
+    bad_cve = answer.validate_citations("Vulnerability [CVE-2099-9999].", chunks)
+    assert any("CVE-2099-9999" in c for c in bad_cve)

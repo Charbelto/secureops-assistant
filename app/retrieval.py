@@ -8,10 +8,25 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from app import config
 from app import embeddings
+from app import rerank
 
 # Tokenizer for BM25
 def tokenize(text: str) -> list:
     return re.findall(r'\b\w+\b', text.lower())
+
+# Lazily-instantiated singleton reranker so the cross-encoder model loads at most
+# once per process (it is relatively heavy).
+_reranker = None
+
+
+def get_reranker():
+    """Return a shared LocalReranker instance (loaded on first use)."""
+    global _reranker
+    if _reranker is None:
+        _reranker = rerank.LocalReranker(
+            model_name=config.RERANKER_MODEL_NAME, enabled=True
+        )
+    return _reranker
 
 def load_bm25_index():
     """Load BM25 model and chunks from disk."""
@@ -41,13 +56,20 @@ def parse_metadata_filters_from_query(query_text: str) -> dict:
     if "Schneider" in query_text and "vendor" not in filters:
         filters["vendor"] = "Schneider Electric"
         
-    # 2. Source Type check
-    if re.search(r'\badvisories\b|\badvisory\b|\bcisa\b', query_text, re.IGNORECASE):
-        filters["source_type"] = "advisory"
-    elif re.search(r'\bstandards\b|\bstandard\b|\bnist\b', query_text, re.IGNORECASE):
-        filters["source_type"] = "standard"
-    elif re.search(r'\bmitre\b|\battack\b|\btechnique\b', query_text, re.IGNORECASE):
-        filters["source_type"] = "attack_ics"
+    # 2. Source Type check.
+    # Only apply a source_type filter when the query clearly targets ONE type.
+    # Synthesis/comparison questions (e.g. "...from both NIST SP 800-82 and CISA
+    # advisories") reference several types; filtering to one would wrongly exclude
+    # the others, causing under-answering / over-refusal. In that case we apply no
+    # source_type filter and let hybrid retrieval pull across all sources.
+    source_type_signals = {
+        "advisory": re.search(r'\badvisories\b|\badvisory\b|\bcisa\b', query_text, re.IGNORECASE),
+        "standard": re.search(r'\bstandards?\b|\bnist\b|\bsp\s*800-82\b|\bcsf\b', query_text, re.IGNORECASE),
+        "attack_ics": re.search(r'\bmitre\b|\battack\b|\btechnique\b|\bt\d{4}\b', query_text, re.IGNORECASE),
+    }
+    matched_types = [t for t, m in source_type_signals.items() if m]
+    if len(matched_types) == 1:
+        filters["source_type"] = matched_types[0]
         
     # 3. Advisory ID check
     adv_id_match = re.search(r'\b(ICSA-\d{2}-\d{3}-\d{2}[A-Z]?)\b', query_text, re.IGNORECASE)
@@ -87,8 +109,17 @@ def rrf(dense_results: list, sparse_results: list, k: int = config.RRF_K) -> lis
         
     return final_results
 
-def hybrid_search(query_text: str, top_k: int = config.RETRIEVAL_TOP_K, filter_dict: dict = None) -> list:
-    """Perform dense-sparse hybrid search with optional metadata filtering."""
+def hybrid_search(query_text: str, top_k: int = config.RETRIEVAL_TOP_K, filter_dict: dict = None,
+                  use_reranker: bool = None) -> list:
+    """Perform dense-sparse hybrid search with optional metadata filtering.
+
+    If ``use_reranker`` is True (defaults to ``config.USE_RERANKER``), the top
+    ``config.RERANK_CANDIDATES`` fused results are re-scored by a cross-encoder
+    before the final ``top_k`` are returned.
+    """
+    if use_reranker is None:
+        use_reranker = config.USE_RERANKER
+
     # 1. Parse filters from query text if filter_dict is not explicitly provided
     if filter_dict is None:
         filter_dict = parse_metadata_filters_from_query(query_text)
@@ -144,6 +175,13 @@ def hybrid_search(query_text: str, top_k: int = config.RETRIEVAL_TOP_K, filter_d
                     
     # 4. Perform Reciprocal Rank Fusion (RRF)
     merged_results = rrf(dense_candidates, sparse_candidates)
-    
+
+    # 5. Optional cross-encoder reranking of the top fused candidates.
+    if use_reranker and merged_results:
+        candidates = merged_results[: config.RERANK_CANDIDATES]
+        reranked = get_reranker().rerank(query_text, candidates)
+        # If reranking was a no-op (model unavailable), candidates keep RRF order.
+        return reranked[:top_k]
+
     # Return top_k elements
     return merged_results[:top_k]

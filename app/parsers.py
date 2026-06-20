@@ -1,8 +1,96 @@
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
+
+_MONTHS = (
+    "January|February|March|April|May|June|July|August|September|"
+    "October|November|December"
+)
+
+
+def cvss31_base_score(vector: str) -> float | None:
+    """Compute a CVSS v3.1 base score from its vector string.
+
+    CISA advisory pages expose the CVSS vector (e.g.
+    ``CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H``) but not the numeric score,
+    so we compute it with the official FIRST formula. Returns None on a malformed
+    or non-3.x vector.
+    """
+    import math
+
+    parts = dict(
+        p.split(":", 1) for p in vector.split("/") if ":" in p and not p.startswith("CVSS")
+    )
+    try:
+        av = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}[parts["AV"]]
+        ac = {"L": 0.77, "H": 0.44}[parts["AC"]]
+        ui = {"N": 0.85, "R": 0.62}[parts["UI"]]
+        scope_changed = parts["S"] == "C"
+        pr_table = (
+            {"N": 0.85, "L": 0.68, "H": 0.5}
+            if scope_changed
+            else {"N": 0.85, "L": 0.62, "H": 0.27}
+        )
+        pr = pr_table[parts["PR"]]
+        impact_w = {"H": 0.56, "L": 0.22, "N": 0.0}
+        conf, integ, avail = impact_w[parts["C"]], impact_w[parts["I"]], impact_w[parts["A"]]
+    except KeyError:
+        return None
+
+    iss = 1 - (1 - conf) * (1 - integ) * (1 - avail)
+    if scope_changed:
+        impact = 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15
+    else:
+        impact = 6.42 * iss
+    if impact <= 0:
+        return 0.0
+
+    exploitability = 8.22 * av * ac * pr * ui
+    raw = (1.08 if scope_changed else 1.0) * (impact + exploitability)
+    base = min(raw, 10.0)
+    # Official "roundup" to one decimal place.
+    return math.ceil(base * 10) / 10
+
+
+def _normalise_date(raw: str) -> str | None:
+    """Convert a raw date string to ISO YYYY-MM-DD, or None if unparseable."""
+    raw = raw.strip()
+    for fmt in ("%B %d, %Y", "%Y-%m-%d", "%b %d, %Y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def _extract_published_date(text_content: str) -> str:
+    """Extract and ISO-normalise a CISA advisory release date.
+
+    Handles both the modern label-on-its-own-line layout and the older inline
+    "Release Date: <value>" layout. Returns "Unknown" if no date is found.
+    """
+    lines = [ln.strip() for ln in text_content.split("\n")]
+    label_re = re.compile(r"^(?:initial\s+|original\s+)?release date:?$", re.IGNORECASE)
+    for i, line in enumerate(lines):
+        if label_re.match(line):
+            for nxt in lines[i + 1 : i + 4]:
+                if nxt:
+                    iso = _normalise_date(nxt)
+                    if iso:
+                        return iso
+                    break
+
+    # Inline fallback: "Release Date: September 21, 2023" / "Published: 2023-09-21".
+    inline = re.search(
+        rf"(?:Release Date|Published):\s*((?:{_MONTHS})\s+\d{{1,2}},\s*\d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})",
+        text_content, re.IGNORECASE,
+    )
+    if inline:
+        return _normalise_date(inline.group(1)) or "Unknown"
+    return "Unknown"
 
 def parse_nist_pdf(file_path: Path) -> list:
     """Extract text page-by-page from a NIST PDF standard."""
@@ -42,10 +130,29 @@ def parse_cisa_html(file_path: Path) -> dict:
     # Extract CVEs
     cves = list(set(re.findall(r'CVE-\d{4}-\d{4,7}', text_content)))
     
-    # Extract CVSS Score and Severity
-    cvss_match = re.search(r'CVSS v3.*?(\d+\.\d+)', text_content, re.IGNORECASE)
-    cvss_score = float(cvss_match.group(1)) if cvss_match else None
-    
+    # Extract CVSS Score and Severity.
+    # Try several phrasings used across CISA advisory eras; fall back to None
+    # rather than a broad keyword match (the word "Critical" appears in
+    # "Critical Infrastructure" on every page and must not drive severity).
+    cvss_score = None
+    # Preferred: compute from the CVSS v3.1 vector string (present on modern pages).
+    vectors = re.findall(r'CVSS:3\.\d/[A-Z:/]+', text_content)
+    vector_scores = [s for s in (cvss31_base_score(v) for v in vectors) if s is not None]
+    if vector_scores:
+        cvss_score = max(vector_scores)
+    else:
+        # Fallback: numeric score stated in prose (older advisory format).
+        cvss_patterns = [
+            r'base score of (\d+\.\d+)',
+            r'CVSS\s*v?4[^0-9]{0,40}?(\d+\.\d+)',
+            r'CVSS\s*v?3[^0-9]{0,40}?(\d+\.\d+)',
+        ]
+        for pat in cvss_patterns:
+            scores = [float(s) for s in re.findall(pat, text_content, re.IGNORECASE)]
+            if scores:
+                cvss_score = max(scores)
+                break
+
     severity = "Unknown"
     if cvss_score is not None:
         if cvss_score >= 9.0:
@@ -57,11 +164,14 @@ def parse_cisa_html(file_path: Path) -> dict:
         else:
             severity = "Low"
     else:
-        # Fallback keyword match
-        for s in ["Critical", "High", "Medium", "Low"]:
-            if re.search(rf'\b{s}\b', text_content, re.IGNORECASE):
-                severity = s
-                break
+        # Only trust an explicit "CVSS ... Critical/High/..." severity label,
+        # not a bare keyword anywhere in the page.
+        sev_match = re.search(
+            r'(?:severity|cvss)[^\n]{0,40}\b(Critical|High|Medium|Low)\b',
+            text_content, re.IGNORECASE,
+        )
+        if sev_match:
+            severity = sev_match.group(1).capitalize()
                 
     # Extract Vendor and Product
     # Common ICS Vendors
@@ -82,10 +192,12 @@ def parse_cisa_html(file_path: Path) -> dict:
     if "Schneider" in detected_vendor:
         detected_vendor = "Schneider Electric"
         
-    # Extracted Date
-    # CISA advisory dates are often written as: "Release Date: September 21, 2023" or "Original Release Date: ..."
-    date_match = re.search(r'(?:Release Date|Date|Published):\s*([A-Za-z]+ \d{1,2}, \d{4})', text_content, re.IGNORECASE)
-    published_date = date_match.group(1) if date_match else "Unknown"
+    # Extracted Date.
+    # Current CISA pages render the label and value on separate lines, e.g.
+    #   "Release Date" \n "June 18, 2026"   or   "Initial Release Date:" \n "2026-06-18".
+    # Older pages used inline "Release Date: September 21, 2023". Handle both and
+    # normalise to ISO YYYY-MM-DD so date filtering/sorting works.
+    published_date = _extract_published_date(text_content)
     
     # Advisory ID (usually in title/filename like ICSA-24-123-01)
     adv_id_match = re.search(r'ICSA-\d{2}-\d{3}-\d{2}[A-Z]?', title + " " + file_path.name, re.IGNORECASE)
