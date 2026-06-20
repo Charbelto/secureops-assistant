@@ -1,0 +1,193 @@
+# SecureOps Assistant
+
+An intelligent, Retrieval-Augmented Generation (RAG) assistant designed to help security analysts protect the factories of the future. This assistant processes complex, dense industrial cybersecurity documentation—including NIST standards, CISA ICS advisories, and the MITRE ATT&CK for ICS framework—to provide grounded, honest, and useful answers to cybersecurity queries.
+
+Developed for the **AAI Tech Talks Hackathon 2026** (MSc Applied Artificial Intelligence, WMG, University of Warwick).
+
+---
+
+## 📖 Table of Contents
+- [Project Overview](#-project-overview)
+- [Key Characteristics](#-key-characteristics)
+- [System Architecture](#-system-architecture)
+- [Document Corpus](#-document-corpus)
+- [Tiered Features](#-tiered-features)
+- [Project Structure](#-project-structure)
+- [Getting Started](#-getting-started)
+- [Usage Examples](#-usage-examples)
+- [Evaluation & Testing](#-evaluation--testing)
+- [AI Security Reflection](#-ai-security-reflection)
+- [License](#-license)
+
+---
+
+## 🔍 Project Overview
+
+Modern manufacturing depends heavily on Operational Technology (OT) systems (PLCs, SCADA, sensors, etc.). While originally isolated, these systems are now increasingly connected to the internet, making them vulnerable to sophisticated cyberattacks. Security analysts must navigate hundreds of pages of dense compliance documents, framework guides, and vulnerability alerts.
+
+The **SecureOps Assistant** automates this process by retrieving relevant guidelines and generating accurate, context-grounded security recommendations, mitigating the risk of LLM hallucinations.
+
+---
+
+## ⚡ Key Characteristics
+
+To ensure safety and reliability in a high-stakes industrial environment, the assistant is built to be:
+
+1. **Grounded**: Every statement must be supported by retrieved documents, with clear and precise source citations.
+2. **Honest**: If the information is not present in the corpus, the assistant must state *"I don't have enough information"* rather than hallucinating or guessing.
+3. **Useful**: The generated advice must be clear, well-structured, actionable, and accessible to junior analysts or non-expert readers.
+
+---
+
+## 🏗️ System Architecture
+
+```mermaid
+graph TD
+    A[Cybersecurity Documents] -->|Ingestion & Parsing| B(Document Chunker)
+    B -->|Embedding Model| C(Vector DB: ChromaDB/FAISS)
+    
+    UserRequest[User Query] -->|Query Rewriting/Decomposition| Routing{Agentic Router}
+    
+    Routing -->|Is Answerable?| Retrieval[Hybrid Search: Dense + BM25]
+    Routing -->|Unanswerable Query| HonestRefusal[Honest Refusal Response]
+    
+    Retrieval -->|Matches| Reranker[Cross-Encoder Reranker]
+    Reranker -->|Top-K Context| LLM[LLM Generator]
+    
+    LLM -->|Grounding Check| Guardrail{Guardrail Check}
+    Guardrail -->|Pass| FinalResponse[Response with Citations]
+    Guardrail -->|Fail| Refusal[Security Refusal / Grounding Refusal]
+```
+
+---
+
+## 📚 Document Corpus
+
+The knowledge base is constructed from the following authoritative open-source datasets:
+*   **NIST SP 800-82 Rev. 3**: Guide to Operational Technology (OT) Security. A comprehensive 300-page reference document for OT environments.
+*   **NIST Cybersecurity Framework (CSF) 2.0**: The core security framework for organizing security outcomes.
+*   **CISA ICS Advisories**: Live, structured vulnerability advisories containing vendor, product, date, and severity metadata.
+*   **MITRE ATT&CK for ICS**: Knowledge base of adversary tactics and techniques specific to industrial control systems.
+
+---
+
+## 🚀 Tiered Features
+
+### 🟢 Tier 1: Baseline RAG Pipeline
+*   **Ingestion**: Parses PDF, JSON, and text-based documents.
+*   **Chunking & Embedding**: Implements recursive character text splitting with HuggingFace/Gemini embeddings.
+*   **Storage**: Vector storage using ChromaDB or FAISS.
+*   **Retrieval & Generation**: Simple vector search feeding context to Gemini API with a system prompt enforcing citations and honest refusals.
+
+### 🟡 Tier 2: Stretch Enhancements
+*   **Advanced Chunking**: Structure-aware splitting (separating advisories by vendor/CVE, standards by sections) and semantic chunking.
+*   **Hybrid Search**: Dense vector search combined with keyword search (BM25) and reranking (using a Cross-Encoder model).
+*   **Metadata Filtering**: Ability to filter retrievals dynamically by vendor, CVE, severity level, or publication date.
+*   **Systematic Evaluation**: Automated assessment of retrieval hit rate and answer groundedness using RAGAS or LLM-as-a-judge.
+
+### 🔴 Tier 3: "Wow" Factors (Agentic & Secure)
+*   **Agentic Routing**: A LangGraph or routing agent that decides whether a query requires retrieval, clarification, or immediate refusal.
+*   **Red-Teaming & Guardrails**: Defenses against prompt-injection and indirect prompt-injection attacks (e.g., malicious payloads embedded in document files).
+*   **Multimodal Support**: Processing and reasoning over network-architecture diagrams found in NIST SP 800-82.
+*   **Local Deployment**: Offline execution using quantized small open-weights models (e.g., Llama 3 8B, Phi-3) to ensure data privacy.
+
+---
+
+## 📁 Project Structure
+
+```text
+├── data/
+│   ├── raw/                  # Downloaded PDFs and JSON documents
+│   └── processed/            # Cleaned, parsed JSON files ready for chunking
+├── src/
+│   ├── __init__.py
+│   ├── config.py             # Global configurations, paths, hyper-parameters
+│   ├── ingestion.py          # PDF/JSON/STIX parsers & scraper script
+│   ├── chunking.py           # Recursive, semantic, and structure-aware chunkers
+│   ├── database.py           # Vector database (ChromaDB) connection and indexing
+│   ├── retrieval.py          # Sparse + Dense hybrid search, RRF, and Reranking
+│   ├── generation.py         # Prompt engineering, LLM calls, and citation extractors
+│   ├── agent.py              # LangGraph query router & intent classifier
+│   ├── security.py           # Input sanitization, Prompt Injection guardrails, Dual-LLM validators
+│   ├── multimodal.py         # PDF diagram extractor and Gemini Multimodal vision engine
+│   ├── local_llm.py          # Quantized local inference wrapper (Ollama/Llama.cpp)
+│   └── evaluation.py         # Test dataset evaluator, RAGAS metrics runner, and plotter
+├── notebooks/
+│   └── secureops_master.ipynb# Main Google Colab orchestration notebook
+├── tests/
+│   └── golden_qa.json        # 25 benchmark QA pairs (grounded & honesty tests)
+├── .env                      # API keys and secret management (Git-ignored)
+├── requirements.txt          # Package dependencies
+├── README.md                 # Project introduction and overview
+└── claude.md                 # Detailed A-to-Z execution and implementation guide
+```
+
+---
+
+## ⚙️ Getting Started
+
+### Prerequisites
+*   Python 3.10+
+*   Google Gemini API Key or Hugging Face token (for free-tier inference)
+
+### Installation
+1.  **Clone the Repository**:
+    ```bash
+    git clone https://github.com/charbelto/secureops-assistant.git
+    cd secureops-assistant
+    ```
+2.  **Install Dependencies**:
+    ```bash
+    pip install -r requirements.txt
+    ```
+3.  **Configure Environment Variables**:
+    Create a `.env` file in the root directory:
+    ```env
+    GEMINI_API_KEY=AIzaSyD_ExampleKey12345
+    HF_TOKEN=hf_ExampleToken12345
+    ```
+
+---
+
+## 💬 Usage Examples
+
+Run the pipeline locally or via the provided Colab notebook:
+
+*   **OT/IT Differences**:
+    > **Query**: *"What is the difference between IT security and OT security priorities?"*
+    > **Answer**: In IT systems, *Confidentiality* is the highest priority. In Operational Technology (OT) environments, *Availability* and *Safety* are paramount, as disruptions can physical damage equipment or harm personnel [NIST SP 800-82 Rev 3, Section 2.1].
+
+*   **Honesty Verification**:
+    > **Query**: *"What is our company's internal firewall configuration?"*
+    > **Answer**: I do not have enough information in the provided document corpus to answer this question.
+
+---
+
+## 📊 Evaluation & Testing
+
+We evaluate the system on a test suite of 25 golden question-answer pairs:
+*   **Retrieval Hit Rate (Recall@K)**: Measures if the correct source chunks are retrieved.
+*   **Groundedness (Faithfulness)**: Measures if the answer is derived *only* from the context.
+*   **Answer Relevance**: Measures if the answer directly addresses the query.
+
+Run the evaluation:
+```bash
+python src/evaluation.py
+```
+
+---
+
+## 🛡️ AI Security Reflection
+
+As part of the **Responsible & Secure AI** requirement:
+*   **Threat Vector 1**: *Indirect Prompt Injection* via poisoned CISA advisories uploaded to the corpus.
+*   **Threat Vector 2**: *Automation Bias*, where users blindly trust a hallucinated OT configuration change.
+*   **Mitigation**: Implement a dual-LLM check (a separate validation agent evaluating the final output against source text) and hard regex guardrails for system instruction protection.
+
+For full details, review [claude.md](file:///c:/Users/Charbel/Desktop/Hackaton/claude.md).
+
+---
+
+## 📄 License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
