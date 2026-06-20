@@ -70,7 +70,7 @@ def validate_citations(answer: str, context_chunks: list) -> list:
                 
     return invalid_citations
 
-def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_indirect_scanner: bool = False) -> dict:
+def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_indirect_scanner: bool = False, enable_grounding_check: bool = True) -> dict:
     """
     Main orchestration function for SecureOps Assistant.
     Processes: input validation -> retrieval -> scanner -> generation -> citation validation -> final answer.
@@ -172,7 +172,12 @@ def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_in
             )
             
         # 7. LLM-as-a-judge Grounding Check
-        # Run a quick validation query to Gemini to evaluate self-groundedness
+        # Run a quick validation query to Gemini to evaluate self-groundedness.
+        # Skipped when disabled (e.g. bulk eval) to halve API usage.
+        if not enable_grounding_check:
+            response_data["grounding_check"] = {"grounded": None, "reason": "Grounding check disabled"}
+            return response_data
+
         validation_prompt = prompts.VALIDATION_PROMPT.format(context=context_str, answer=answer)
         try:
             val_model = get_gemini_client()

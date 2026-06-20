@@ -33,6 +33,10 @@ def run_evaluation_on_dataset() -> dict:
     correct_citations = 0  # No invalid citations
     total_grounded = 0
     total_latency = 0
+    total_errors = 0
+
+    # Statuses that indicate the LLM never produced a real grounded answer.
+    ERROR_STATUSES = {"generation_error", "api_key_missing"}
     
     for i, q in enumerate(questions):
         q_id = q["id"]
@@ -43,11 +47,17 @@ def run_evaluation_on_dataset() -> dict:
         print(f"[{i+1}/{len(questions)}] Evaluating: '{question_text[:50]}...'")
         
         start_time = time.time()
-        # Run assistant query
-        response = answer.query_assistant(question_text)
+        # Run assistant query (grounding judge off during bulk eval to fit free-tier quota)
+        response = answer.query_assistant(question_text, enable_grounding_check=config.EVAL_GROUNDING_CHECK)
         latency = time.time() - start_time
         total_latency += latency
-        
+
+        # Flag queries where generation failed (e.g. API quota/error). These must
+        # NOT be scored as passing citation/groundedness checks.
+        is_error = response["status"] in ERROR_STATUSES
+        if is_error:
+            total_errors += 1
+
         # 1. Evaluate Retrieval Hit Rate
         hit = False
         retrieved_ids = [c["metadata"]["source_id"].lower() for c in response["retrieved_chunks"]]
@@ -84,15 +94,24 @@ def run_evaluation_on_dataset() -> dict:
                 refusal_correct = True
                 
         # 3. Evaluate Citation Precision
-        no_citation_errors = len(response["invalid_citations"]) == 0
+        # A failed generation cannot have valid citations, so it must not pass.
+        no_citation_errors = (len(response["invalid_citations"]) == 0) and not is_error
         if no_citation_errors:
             correct_citations += 1
+
+        # 4. Evaluate Groundedness (only when the LLM judge actually ran)
+        # Likewise, a failed generation is not "grounded" by default.
+        if config.EVAL_GROUNDING_CHECK:
+            is_grounded = response["grounding_check"].get("grounded", True) and not is_error
+            if is_grounded:
+                total_grounded += 1
+        else:
+            is_grounded = None
             
-        # 4. Evaluate Groundedness
-        is_grounded = response["grounding_check"].get("grounded", True)
-        if is_grounded:
-            total_grounded += 1
-            
+        # Throttle to respect the free-tier requests-per-minute limit.
+        if i < len(questions) - 1:
+            time.sleep(config.EVAL_REQUEST_DELAY_SECONDS)
+
         results.append({
             "id": q_id,
             "question": question_text,
@@ -102,6 +121,8 @@ def run_evaluation_on_dataset() -> dict:
             "refusal_correct": refusal_correct,
             "citation_precision": 1.0 if no_citation_errors else 0.0,
             "grounded": is_grounded,
+            "error": is_error,
+            "status": response["status"],
             "notes": q["notes"]
         })
         
@@ -110,11 +131,12 @@ def run_evaluation_on_dataset() -> dict:
     retrieval_hit_rate = (total_retrieval_hits / num_qs) * 100
     refusal_accuracy = (correct_refusals / total_refusal_attempts * 100) if total_refusal_attempts > 0 else 100.0
     citation_precision_rate = (correct_citations / num_qs) * 100
-    groundedness_rate = (total_grounded / num_qs) * 100
+    groundedness_rate = (total_grounded / num_qs) * 100 if config.EVAL_GROUNDING_CHECK else None
     avg_latency = total_latency / num_qs
     
     summary = {
         "total_queries": num_qs,
+        "generation_errors": total_errors,
         "retrieval_hit_rate": retrieval_hit_rate,
         "refusal_accuracy": refusal_accuracy,
         "citation_precision": citation_precision_rate,
@@ -135,27 +157,37 @@ def write_eval_markdown_report(summary: dict, details: list):
     md_content.append("# SecureOps Assistant Evaluation Results\n")
     md_content.append("## Summary Metrics\n")
     md_content.append(f"- **Total Queries Evaluated**: {summary['total_queries']}")
+    if summary.get("generation_errors"):
+        md_content.append(
+            f"- **⚠️ Generation Errors (e.g. API quota)**: {summary['generation_errors']} "
+            f"— these queries did NOT produce a real answer and are scored as failures."
+        )
     md_content.append(f"- **Retrieval Hit Rate (Recall@5)**: {summary['retrieval_hit_rate']:.1f}%")
     md_content.append(f"- **Refusal Accuracy**: {summary['refusal_accuracy']:.1f}%")
     md_content.append(f"- **Citation Precision**: {summary['citation_precision']:.1f}%")
-    md_content.append(f"- **Answer Groundedness Rate**: {summary['groundedness_rate']:.1f}%")
+    if summary['groundedness_rate'] is None:
+        md_content.append("- **Answer Groundedness Rate**: N/A (LLM grounding judge disabled this run to fit free-tier quota)")
+    else:
+        md_content.append(f"- **Answer Groundedness Rate**: {summary['groundedness_rate']:.1f}%")
     md_content.append(f"- **Average Latency**: {summary['average_latency']:.2f} seconds\n")
     
     md_content.append("## Detailed Results Table\n")
-    md_content.append("| ID | Query | Retrieval Hit | Refusal Correct | Citation Precision | Grounded | Latency (s) | Notes |")
-    md_content.append("|---|---|:---:|:---:|:---:|:---:|---:|---|")
-    
+    md_content.append("| ID | Query | Status | Retrieval Hit | Refusal Correct | Citation Precision | Grounded | Latency (s) | Notes |")
+    md_content.append("|---|---|---|:---:|:---:|:---:|:---:|---:|---|")
+
     for item in details:
         q_text = item["question"]
         if len(q_text) > 40:
             q_text = q_text[:37] + "..."
-            
+
+        status_label = "⚠️ error" if item.get("error") else item.get("status", "success")
+
         md_content.append(
-            f"| {item['id']} | {q_text} | "
+            f"| {item['id']} | {q_text} | {status_label} | "
             f"{'✅' if item['retrieval_hit'] else '❌'} | "
             f"{'✅' if item['refusal_correct'] else '❌'} | "
             f"{'✅' if item['citation_precision'] == 1.0 else '❌'} | "
-            f"{'✅' if item['grounded'] else '❌'} | "
+            f"{'—' if item['grounded'] is None else ('✅' if item['grounded'] else '❌')} | "
             f"{item['latency']:.2f} | "
             f"{item['notes']} |"
         )
