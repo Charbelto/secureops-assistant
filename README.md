@@ -97,29 +97,35 @@ The knowledge base is constructed from the following authoritative open-source d
 
 ```text
 ├── data/
-│   ├── raw/                  # Downloaded PDFs and JSON documents
-│   └── processed/            # Cleaned, parsed JSON files ready for chunking
-├── src/
+│   ├── raw/                  # Raw document corpus (NIST, CISA, MITRE)
+│   ├── processed/            # Parsed JSON files ready for chunking
+│   └── eval/                 # Evaluation inputs/outputs
+├── app/
 │   ├── __init__.py
-│   ├── config.py             # Global configurations, paths, hyper-parameters
-│   ├── ingestion.py          # PDF/JSON/STIX parsers & scraper script
-│   ├── chunking.py           # Recursive, semantic, and structure-aware chunkers
-│   ├── database.py           # Vector database (ChromaDB) connection and indexing
-│   ├── retrieval.py          # Sparse + Dense hybrid search, RRF, and Reranking
-│   ├── generation.py         # Prompt engineering, LLM calls, and citation extractors
-│   ├── agent.py              # LangGraph query router & intent classifier
-│   ├── security.py           # Input sanitization, Prompt Injection guardrails, Dual-LLM validators
-│   ├── multimodal.py         # PDF diagram extractor and Gemini Multimodal vision engine
-│   ├── local_llm.py          # Quantized local inference wrapper (Ollama/Llama.cpp)
-│   └── evaluation.py         # Test dataset evaluator, RAGAS metrics runner, and plotter
+│   ├── config.py             # Global configurations and parameters
+│   ├── ingest.py             # Ingestion pipelines for PDF/JSON sources
+│   ├── parsers.py            # PDF and structured document parsers
+│   ├── chunking.py           # Recursive, semantic, and structure-aware chunking
+│   ├── embeddings.py         # Embedding generation and indexing (ChromaDB)
+│   ├── retrieval.py          # Dense + Sparse hybrid retrieval
+│   ├── rerank.py             # Cross-encoder reranking algorithms
+│   ├── prompts.py            # System prompts and templates
+│   ├── answer.py             # Context grounding and Gemini API calls
+│   ├── guardrails.py         # Input sanitization and prompt injection checks
+│   ├── evaluation.py         # Execution scripts for RAGAS criteria
+│   └── demo_ui.py            # Optional user interface/demo execution script
+├── scripts/
+│   ├── download_corpus.py    # Downloads NIST guidelines and CISA advisories
+│   ├── build_index.py        # Automates database builds
+│   ├── run_eval.py           # Automated evaluation runner
+│   └── make_demo_queries.py  # Generates demonstration queries
+├── tests/                    # Unit tests (test_chunking.py, test_retrieval.py)
+├── docs/                     # Design records (architecture.md, security_reflection.md)
 ├── notebooks/
-│   └── secureops_master.ipynb# Main Google Colab orchestration notebook
-├── tests/
-│   └── golden_qa.json        # 25 benchmark QA pairs (grounded & honesty tests)
-├── .env                      # API keys and secret management (Git-ignored)
-├── requirements.txt          # Package dependencies
-├── README.md                 # Project introduction and overview
-└── claude.md                 # Detailed A-to-Z execution and implementation guide
+│   └── SecureOps_Assistant.ipynb # Google Colab orchestration notebook
+├── requirements.txt          # Python dependency manifest
+├── README.md                 # Project introduction (this file)
+└── claude.md                 # Scope, checklist, rules and guidelines (instruction manual)
 ```
 
 ---
@@ -172,7 +178,7 @@ We evaluate the system on a test suite of 25 golden question-answer pairs:
 
 Run the evaluation:
 ```bash
-python src/evaluation.py
+python scripts/run_eval.py
 ```
 
 ---
