@@ -30,6 +30,7 @@ def run_evaluation_on_dataset() -> dict:
     total_refusal_attempts = 0
     correct_refusals = 0
     total_non_refusals = 0
+    correct_non_refusals = 0  # answerable Qs correctly answered (not over-refused)
     correct_citations = 0  # No invalid citations
     total_grounded = 0
     total_latency = 0
@@ -92,6 +93,7 @@ def run_evaluation_on_dataset() -> dict:
             total_non_refusals += 1
             if not actual_refused:
                 refusal_correct = True
+                correct_non_refusals += 1
                 
         # 3. Evaluate Citation Precision
         # A failed generation cannot have valid citations, so it must not pass.
@@ -130,6 +132,7 @@ def run_evaluation_on_dataset() -> dict:
     num_qs = len(questions)
     retrieval_hit_rate = (total_retrieval_hits / num_qs) * 100
     refusal_accuracy = (correct_refusals / total_refusal_attempts * 100) if total_refusal_attempts > 0 else 100.0
+    answer_rate = (correct_non_refusals / total_non_refusals * 100) if total_non_refusals > 0 else 100.0
     citation_precision_rate = (correct_citations / num_qs) * 100
     groundedness_rate = (total_grounded / num_qs) * 100 if config.EVAL_GROUNDING_CHECK else None
     avg_latency = total_latency / num_qs
@@ -139,6 +142,8 @@ def run_evaluation_on_dataset() -> dict:
         "generation_errors": total_errors,
         "retrieval_hit_rate": retrieval_hit_rate,
         "refusal_accuracy": refusal_accuracy,
+        "answer_rate": answer_rate,
+        "over_refusals": total_non_refusals - correct_non_refusals,
         "citation_precision": citation_precision_rate,
         "groundedness_rate": groundedness_rate,
         "average_latency": avg_latency
@@ -164,6 +169,7 @@ def write_eval_markdown_report(summary: dict, details: list):
         )
     md_content.append(f"- **Retrieval Hit Rate (Recall@5)**: {summary['retrieval_hit_rate']:.1f}%")
     md_content.append(f"- **Refusal Accuracy**: {summary['refusal_accuracy']:.1f}%")
+    md_content.append(f"- **Answer Rate (answerable Qs answered, not over-refused)**: {summary['answer_rate']:.1f}% (over-refusals: {summary['over_refusals']})")
     md_content.append(f"- **Citation Precision**: {summary['citation_precision']:.1f}%")
     if summary['groundedness_rate'] is None:
         md_content.append("- **Answer Groundedness Rate**: N/A (LLM grounding judge disabled this run to fit free-tier quota)")

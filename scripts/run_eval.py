@@ -25,6 +25,7 @@ def main():
               f"-- scored as failures; metrics below are NOT clean.")
     print(f"Retrieval Hit Rate (Recall@5):  {summary['retrieval_hit_rate']:.1f}%")
     print(f"Refusal Accuracy:               {summary['refusal_accuracy']:.1f}%")
+    print(f"Answer Rate (not over-refused): {summary['answer_rate']:.1f}%  (over-refusals: {summary['over_refusals']})")
     print(f"Citation Precision:             {summary['citation_precision']:.1f}%")
     if summary['groundedness_rate'] is None:
         print(f"Answer Groundedness Rate:       N/A (judge disabled to fit free quota)")
