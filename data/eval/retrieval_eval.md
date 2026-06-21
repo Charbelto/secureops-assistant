@@ -4,8 +4,8 @@ _Quota-free retrieval-only comparison on 16 answerable questions (no LLM calls).
 
 | Configuration | Recall@5 | MRR |
 |---|---:|---:|
-| Dense-only (baseline) | 93.8% | 0.896 |
-| Hybrid (dense+BM25) | 100.0% | 1.000 |
+| Dense-only (baseline) | 87.5% | 0.875 |
+| Hybrid (dense+BM25) | 93.8% | 0.938 |
 | Hybrid + Reranker | 100.0% | 1.000 |
 
 **Takeaway:** hybrid retrieval adds exact-term matching (CVEs, vendors, MITRE T-codes) on top of dense semantic search; the cross-encoder reranker further reorders the fused candidates by query-passage relevance.
