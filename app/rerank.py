@@ -14,7 +14,7 @@ class LocalReranker:
             try:
                 from sentence_transformers import CrossEncoder
                 print(f"Loading reranker model: {model_name}...")
-                self.model = CrossEncoder(model_name)
+                self.model = CrossEncoder(model_name, device='cpu')
                 print("Reranker loaded successfully.")
             except Exception as e:
                 print(f"Failed to load cross-encoder model: {e}. Reranking will be disabled.")
