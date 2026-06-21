@@ -311,3 +311,62 @@ def parse_mitre_stix(file_path: Path) -> list:
         print(f"Error parsing MITRE STIX JSON: {e}")
         
     return techniques
+
+def parse_mitre_excel(file_path: Path) -> list:
+    """Parse MITRE ATT&CK for ICS Excel file."""
+    print(f"Parsing MITRE ATT&CK Excel: {file_path.name}")
+    techniques = []
+    
+    try:
+        import pandas as pd
+        # Read techniques sheet
+        df = pd.read_excel(file_path, sheet_name='techniques')
+        df = df.fillna("")
+        
+        # Read mitigations and relationships
+        mitigations_df = pd.read_excel(file_path, sheet_name='mitigations').fillna("")
+        rels_df = pd.read_excel(file_path, sheet_name='relationships').fillna("")
+        
+        # Map mitigation ID to mitigation data
+        mitigation_map = {}
+        for _, row in mitigations_df.iterrows():
+            miti_id = row.get('ID', row.get('STIX ID'))
+            mitigation_map[miti_id] = {
+                "name": row.get('name', ''),
+                "description": row.get('description', '')
+            }
+            
+        # Map technique to its mitigations
+        tech_to_mitigations = {}
+        for _, row in rels_df.iterrows():
+            source = row.get('source ID')
+            target = row.get('target ID')
+            if source in mitigation_map:
+                if target not in tech_to_mitigations:
+                    tech_to_mitigations[target] = []
+                tech_to_mitigations[target].append(mitigation_map[source])
+                
+        for _, row in df.iterrows():
+            tech_id = row.get('ID', 'Unknown')
+            if tech_id == 'Unknown':
+                continue
+            
+            tactics = []
+            raw_tactics = row.get('tactics', '')
+            if raw_tactics:
+                tactics = [t.strip().title() for t in raw_tactics.split(',')]
+                
+            techniques.append({
+                "technique_id": tech_id,
+                "technique_name": row.get('name', ''),
+                "description": row.get('description', ''),
+                "tactics": tactics,
+                "mitigations": tech_to_mitigations.get(tech_id, []),
+                "url": row.get('url', f"https://attack.mitre.org/techniques/{tech_id}")
+            })
+            
+    except Exception as e:
+        print(f"Error parsing MITRE Excel: {e}")
+        
+    return techniques
+

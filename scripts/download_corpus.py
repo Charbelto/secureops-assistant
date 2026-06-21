@@ -157,33 +157,25 @@ def enumerate_advisory_ids(start_id: str, target_count: int, already: set) -> li
     return discovered
 
 
+import csv
+
 def collect_advisory_ids(target_count: int) -> list:
-    """Build a list of >= target_count real advisory IDs (feed + enumeration)."""
-    feed_ids = get_advisory_ids_from_rss()
-    collected, seen = [], set()
-    for aid in feed_ids:
-        if aid not in seen:
-            seen.add(aid)
-            collected.append(aid)
-
-    if len(collected) < target_count:
-        anchor = collected[0] if collected else SEED_ADVISORY_IDS[0]
-        print(
-            f"  Have {len(collected)} from feed; enumerating older advisories "
-            f"back from {anchor} to reach {target_count}..."
-        )
-        extra = enumerate_advisory_ids(anchor, target_count, seen)
-        for aid in extra:
-            if aid not in seen:
-                seen.add(aid)
-                collected.append(aid)
-
-    # Absolute last resort if we are effectively offline.
-    if not collected:
-        print("  No advisories discovered online; using verified seed IDs.")
-        collected = list(SEED_ADVISORY_IDS)
-
-    print(f"  Collected {len(collected)} advisory IDs total.")
+    """Build a list of >= target_count real advisory IDs from the CSV index."""
+    csv_path = config.RAW_DATA_DIR / "CISA_ICS_ADV_Master.csv"
+    if not csv_path.exists():
+        print(f"  CSV index not found at {csv_path}. Returning fallback seeds.")
+        return list(SEED_ADVISORY_IDS)
+        
+    collected = []
+    with open(csv_path, 'r', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            advisory_id = row.get("ICS-CERT_Number")
+            if advisory_id:
+                collected.append(advisory_id.lower())
+                if len(collected) >= target_count:
+                    break
+    print(f"  Collected {len(collected)} advisory IDs from CSV.")
     return collected
 
 def main():
@@ -203,13 +195,13 @@ def main():
     else:
         print(f"NIST CSF 2.0 PDF already exists at {nist_csf_path}")
 
-    # 3. Download MITRE ATT&CK for ICS JSON
-    mitre_url = "https://raw.githubusercontent.com/mitre/cti/master/ics-attack/ics-attack.json"
-    mitre_path = config.RAW_DATA_DIR / "ics-attack.json"
+    # 3. Download MITRE ATT&CK for ICS Excel
+    mitre_url = "https://attack.mitre.org/docs/attack-excel-files/v19.1/ics-attack/ics-attack-v19.1.xlsx"
+    mitre_path = config.RAW_DATA_DIR / "ics-attack-v19.1.xlsx"
     if not mitre_path.exists():
         download_file(mitre_url, mitre_path)
     else:
-        print(f"MITRE ATT&CK for ICS JSON already exists at {mitre_path}")
+        print(f"MITRE ATT&CK for ICS Excel already exists at {mitre_path}")
 
     # 4. Download CISA ICS Advisories (>= TARGET_ADVISORIES real advisories)
     advisories_dir = config.RAW_DATA_DIR / "advisories"

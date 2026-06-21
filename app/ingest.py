@@ -77,14 +77,14 @@ def ingest_cisa_advisories():
     print(f"Ingested CISA Advisories. Saved {len(advisories)} advisories to {processed_path.name}")
 
 def ingest_mitre_attack():
-    raw_path = config.RAW_DATA_DIR / "ics-attack.json"
+    raw_path = config.RAW_DATA_DIR / "ics-attack-v19.1.xlsx"
     processed_path = config.PROCESSED_DATA_DIR / "mitre_attack_ics.json"
     
     if not raw_path.exists():
         print(f"Error: Raw file not found: {raw_path}")
         return
         
-    techniques = parsers.parse_mitre_stix(raw_path)
+    techniques = parsers.parse_mitre_excel(raw_path)
     
     output_data = []
     for tech in techniques:

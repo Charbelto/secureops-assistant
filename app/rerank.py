@@ -12,9 +12,23 @@ class LocalReranker:
         
         if enabled:
             try:
+                import os
+                import torch
                 from sentence_transformers import CrossEncoder
-                print(f"Loading reranker model: {model_name}...")
-                self.model = CrossEncoder(model_name)
+                
+                # Prevent MacOS tokenization deadlocks
+                os.environ["TOKENIZERS_PARALLELISM"] = "false"
+                
+                # Auto-detect best available hardware
+                if torch.cuda.is_available():
+                    device = "cuda"
+                elif torch.backends.mps.is_available():
+                    device = "mps"
+                else:
+                    device = "cpu"
+                
+                print(f"Loading reranker model: {model_name} on {device}...")
+                self.model = CrossEncoder(model_name, device=device)
                 print("Reranker loaded successfully.")
             except Exception as e:
                 print(f"Failed to load cross-encoder model: {e}. Reranking will be disabled.")
