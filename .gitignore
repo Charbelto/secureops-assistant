@@ -3,7 +3,14 @@ __pycache__/
 *.py[cod]
 *$py.class
 data/raw/
-data/processed/
+# Ship the parsed-corpus JSON so the index rebuilds offline (NIST & CISA are
+# public domain; MITRE is open with attribution). The BM25 pickle stays
+# ignored (large, and rebuilt by scripts/build_index.py).
+data/processed/*
+!data/processed/nist_sp_800_82.json
+!data/processed/nist_csf.json
+!data/processed/cisa_advisories.json
+!data/processed/mitre_attack_ics.json
 db_storage/
 .pytest_cache/
 .ipynb_checkpoints/
