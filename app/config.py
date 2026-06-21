@@ -39,6 +39,11 @@ GEMINI_MODEL_NAME = "gemini-flash-lite-latest"
 # llama-3.1-8b-instant for higher rate limits if needed.
 GROQ_MODEL_NAME = os.getenv("GROQ_MODEL_NAME", "llama-3.3-70b-versatile")
 
+# LLM-as-judge model for the groundedness check. Deliberately DIFFERENT from the
+# answer model to reduce self-evaluation bias (a model grading its own output
+# inflates faithfulness). 8B judging 70B is cheap, fast and more independent.
+JUDGE_MODEL_NAME = os.getenv("JUDGE_MODEL_NAME", "llama-3.1-8b-instant")
+
 # Delay (seconds) between evaluation queries to stay under the free-tier
 # requests-per-minute limit. Groq's free tier is fast with a high RPM, so a short
 # delay is enough; raise this if you hit 429s (especially on Gemini).
@@ -52,6 +57,10 @@ EVAL_GROUNDING_CHECK = True
 # Search configurations
 RETRIEVAL_TOP_K = 5
 RRF_K = 60
+
+# Resource / abuse limits. Reject pathologically long queries before any
+# retrieval or LLM call (basic DoS / free-tier quota-abuse mitigation).
+MAX_QUERY_CHARS = 2000
 
 # Cross-encoder reranking. When enabled, the top RERANK_CANDIDATES fused results
 # are re-scored by a cross-encoder and the best top_k are returned. Kept behind a

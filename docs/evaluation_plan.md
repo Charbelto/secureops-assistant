@@ -32,7 +32,7 @@ We evaluate the system using the following automated and semi-automated metrics:
 
 ### D. Answer Groundedness Rate (Faithfulness)
 - **Definition**: The percentage of answers containing only claims supported by the context, free of LLM hallucinations.
-- **How it's calculated**: Evaluated using a dual-LLM check (LLM-as-a-judge). A separate validator model (Gemini) compares the generated answer against the raw retrieved context.
+- **How it's calculated**: Evaluated using an LLM-as-a-judge. To reduce self-grading bias, the grounding judge runs on a *different* model from the answer generator (e.g. `llama-3.1-8b-instant` judging `llama-3.3-70b-versatile`), comparing the generated answer against the raw retrieved context.
 
 ### E. Latency
 - **Definition**: The average time in seconds taken to process a query from input to final answer.

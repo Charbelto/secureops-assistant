@@ -45,12 +45,16 @@ api_key_configured = (
 )
 
 
-def _generate_once(prompt: str) -> str:
-    """Single generation call to the configured provider."""
+def _generate_once(prompt: str, model: str = None) -> str:
+    """Single generation call to the configured provider.
+
+    ``model`` optionally overrides the provider's default model (used to run the
+    grounding judge on a separate, independent model).
+    """
     if config.LLM_PROVIDER == "groq":
         client = _get_groq_client()
         resp = client.chat.completions.create(
-            model=config.GROQ_MODEL_NAME,
+            model=model or config.GROQ_MODEL_NAME,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.1,
         )
@@ -58,18 +62,19 @@ def _generate_once(prompt: str) -> str:
 
     # Default: Gemini
     import google.generativeai as genai
-    model = genai.GenerativeModel(config.GEMINI_MODEL_NAME)
-    response = model.generate_content(prompt)
+    gen_model = genai.GenerativeModel(model or config.GEMINI_MODEL_NAME)
+    response = gen_model.generate_content(prompt)
     return response.text.strip()
 
 
-def generate_text(prompt: str, max_retries: int = 4) -> str:
+def generate_text(prompt: str, max_retries: int = 4, model: str = None) -> str:
     """Generate a completion, retrying free-tier rate-limit (429) errors with
-    exponential backoff. Raises if all retries are exhausted."""
+    exponential backoff. Raises if all retries are exhausted. ``model`` overrides
+    the provider default (used to run the grounding judge on a separate model)."""
     last_err = None
     for attempt in range(max_retries):
         try:
-            return _generate_once(prompt)
+            return _generate_once(prompt, model=model)
         except Exception as e:
             msg = str(e).lower()
             is_rate_limit = (
@@ -233,6 +238,17 @@ def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_in
         "guardrail_triggered": None
     }
     
+    # 0. Resource guard: reject pathologically long queries before any retrieval
+    #    or LLM call (basic DoS / free-tier quota-abuse mitigation).
+    if len(query_text) > config.MAX_QUERY_CHARS:
+        response_data["answer"] = (
+            "### Query rejected\n\n"
+            f"Your query exceeds the {config.MAX_QUERY_CHARS}-character limit. "
+            "Please shorten it and try again."
+        )
+        response_data["status"] = "rejected_too_long"
+        return response_data
+
     # 1. Guardrail Check: Direct Prompt Injection
     if not bypass_guardrails and guardrails.is_direct_injection(query_text):
         response_data["answer"] = prompts.DIRECT_INJECTION_REFUSAL
@@ -329,7 +345,7 @@ def query_assistant(query_text: str, bypass_guardrails: bool = False, disable_in
 
         validation_prompt = prompts.VALIDATION_PROMPT.format(context=context_str, answer=answer)
         try:
-            val_text = generate_text(validation_prompt)
+            val_text = generate_text(validation_prompt, model=config.JUDGE_MODEL_NAME)
             
             # Extract JSON from block if formatted as markdown ```json ... ```
             json_match = re.search(r'\{.*\}', val_text, re.DOTALL)
