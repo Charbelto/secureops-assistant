@@ -39,10 +39,16 @@ GEMINI_MODEL_NAME = "gemini-flash-lite-latest"
 # llama-3.1-8b-instant for higher rate limits if needed.
 GROQ_MODEL_NAME = os.getenv("GROQ_MODEL_NAME", "llama-3.3-70b-versatile")
 
-# LLM-as-judge model for the groundedness check. Deliberately DIFFERENT from the
-# answer model to reduce self-evaluation bias (a model grading its own output
-# inflates faithfulness). 8B judging 70B is cheap, fast and more independent.
-JUDGE_MODEL_NAME = os.getenv("JUDGE_MODEL_NAME", "llama-3.1-8b-instant")
+# LLM-as-judge model for the groundedness check. The judge must belong to the
+# ACTIVE provider, so the default is provider-aware:
+#   - Groq:   8B judges the 70B answer model — different model removes the
+#             self-evaluation bias of a model grading its own output, and is cheap.
+#   - Gemini: reuse flash-lite (the only reliably-free model on the AI Studio free
+#             tier); a separate judge model would 404 or exhaust the per-model quota.
+if LLM_PROVIDER == "gemini":
+    JUDGE_MODEL_NAME = os.getenv("JUDGE_MODEL_NAME", "gemini-flash-lite-latest")
+else:
+    JUDGE_MODEL_NAME = os.getenv("JUDGE_MODEL_NAME", "llama-3.1-8b-instant")
 
 # Delay (seconds) between evaluation queries to stay under the free-tier
 # requests-per-minute limit. Groq's free tier is fast with a high RPM, so a short
