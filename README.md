@@ -218,7 +218,7 @@ As part of the **Responsible & Secure AI** requirement:
 *   **Threat Vector 2**: *Automation Bias*, where users blindly trust a hallucinated OT configuration change.
 *   **Mitigation**: Implement a dual-LLM check (a separate validation agent evaluating the final output against source text) and hard regex guardrails for system instruction protection.
 
-For full details, review [claude.md](file:///c:/Users/Charbel/Desktop/Hackaton/claude.md).
+For full details, review [security_reflection.md](docs/security_reflection.md).
 
 ---
 
