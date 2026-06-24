@@ -19,3 +19,6 @@ venv/
 
 # Local hackathon reference material (brief, etc.) — not for the public repo
 Hackathon 2026/
+
+# Local mocked Gradio app for demo video recording
+app/demo_ui_mocked.py
